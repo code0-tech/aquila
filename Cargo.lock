@@ -58,7 +58,7 @@ dependencies = [
  "tonic",
  "tonic-health",
  "tracing",
- "tucana 1.1.0",
+ "tucana 1.2.0",
  "uuid",
 ]
 
@@ -3369,9 +3369,7 @@ dependencies = [
 
 [[package]]
 name = "tucana"
-version = "1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "693ca42fc2d90bed2bba9392cf7228a23e44aef99848ed7151cfa21691e91342"
+version = "1.2.0"
 dependencies = [
  "pbjson",
  "pbjson-build",

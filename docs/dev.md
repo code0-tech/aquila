@@ -22,7 +22,7 @@ For a working runtime, the following services are required:
   - Keeps runtime definitions up to date
   - Keeps the latest flows available in the runtime
   - Handles authentication and node execution for actions
-  - Hands out signed file upload and download URLs to actions
+  - Hands out signed file upload and download URLs to Taurus and actions
 - Draco is the runtime flow trigger (for example HTTP requests and cron jobs)
 - Taurus is the runtime execution engine
 - Actions are Taurus add-ons that extend runtime functionality
@@ -66,27 +66,32 @@ Taurus --> NATS
 Aquila --> NATS
 ```
 
-## File Transfer for Actions
+## Project file service
 
-Actions store and read files through Aquila's `ActionFileService`, but file content never passes through
-Aquila or gRPC. Aquila only hands out short-lived signed URLs; the action transfers the bytes over plain HTTP
-with the Sagittarius gateway.
+Taurus and registered actions share `ActionFileService`. This RPC name is retained for compatibility.
+Taurus implements `std::file::*` and `std::folder::*` in the `taurus-file` module. Provider-specific
+operations run through their own actions. No separate Files action or credential is needed.
 
-- `RequestUpload` (file name, content type, optional expiry, project, execution): Aquila asks the gateway's
-  `FileService.GetFileUploadUrl` and returns the storage object id and a URL accepting a single HTTP `PUT` of
-  the raw content. The `PUT` answers with the committed file metadata.
-- `RequestDownload` (id, project, execution): Aquila asks `FileService.GetFileDownloadUrl` and returns a URL
-  serving the content via HTTP `GET`, together with the file metadata.
+The `authorization` metadata must contain a short-lived JWT signed for the provisioned `taurus`
+identity or a registered action. Other runtime identities cannot call this service. The action
+transfer stream keeps its action-only authentication. Taurus takes the project and top-level
+execution from its engine, including for nested runs. Sagittarius enforces project access and
+file expiry. The gateway handles transfers.
 
-Every call must carry the action's JWT in the `authorization` metadata (the token the action logs on to the
-transfer stream with). Project and execution are authorized by Sagittarius, not by Aquila. Failures are
-returned as `failure` in the response:
+- `RequestUpload` returns an object ID and a signed URL for a single HTTP `PUT`. The response
+  contains the committed file metadata.
+- `RequestDownload` returns file metadata and a short-lived URL for an HTTP `GET`.
+- `Stat`, `ListFolder`, `CreateFolder`, `MoveFile`, `DeleteFile`, `MoveFolder` and `DeleteFolder`
+  operate on project metadata. File contents stay out of gRPC.
+
+Authentication failures return gRPC `Unauthenticated`. Other failures use the response envelope.
 
 | Code | Meaning |
 |---|---|
-| `AQ-FILE-0001` | File storage is unavailable (static mode, no Sagittarius) |
-| `AQ-FILE-0002` | Invalid argument (empty file name or content type, missing id or project) |
-| `AQ-FILE-0004` | Sagittarius rejected the request (category `Rejected`) or could not be reached (category `Upstream`) |
+| `AQ-FILE-0001` | File storage is unavailable in static mode. |
+| `AQ-FILE-0002` | The request has invalid arguments. |
+| `AQ-FILE-0003` | Sagittarius rejected the operation. Check the original storage error category. |
+| `AQ-FILE-0004` | The gateway failed or returned an unusable response. |
 
 ## Static vs Dynamic Mode
 

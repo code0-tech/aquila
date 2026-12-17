@@ -98,6 +98,18 @@ impl ServiceConfiguration {
             .map(|x| x.service_name.as_str())
     }
 
+    /// Only Taurus and provisioned actions may call the project file service.
+    /// Keep transfer-stream logon action-only and never trust a caller-supplied name.
+    pub fn authenticate_file_caller(&self, token: &str) -> Option<&str> {
+        self.runtimes
+            .iter()
+            .find(|runtime| {
+                runtime.identifier == "taurus" && verify_jwt(token, &runtime.token, "taurus")
+            })
+            .map(|runtime| runtime.identifier.as_str())
+            .or_else(|| self.authenticate_action(token))
+    }
+
     pub fn has_runtime(&self, token: &String, runtime_name: &String) -> bool {
         self.find_runtime(token, runtime_name).is_some()
     }
