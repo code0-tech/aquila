@@ -26,9 +26,28 @@ use tonic::{Extensions, Request};
 use tucana::sagittarius_gateway::execution_logon_request::Data;
 use tucana::sagittarius_gateway::execution_service_client::ExecutionServiceClient;
 use tucana::sagittarius_gateway::{ExecutionLogonRequest, Logon};
-use tucana::shared::ExecutionFlow;
+use tucana::shared::{ExecutionFlow, ValidationFlow};
 
 use crate::{authorization::authorization::get_authentication_metadata, flow, validation};
+
+async fn select_validation_flow(
+    flow_id: i64,
+    sent_flow: Option<ValidationFlow>,
+    stored_flow: impl Future<Output = Option<ValidationFlow>>,
+) -> Option<ValidationFlow> {
+    if let Some(flow) = sent_flow {
+        if flow.flow_id == flow_id {
+            return Some(flow);
+        }
+        log::warn!(
+            "Ignoring mismatched flow in Sagittarius execution request flow_id={} sent_flow_id={}",
+            flow_id,
+            flow.flow_id
+        );
+    }
+
+    stored_flow.await
+}
 
 pub struct SagittariusTestExecutionServiceClient {
     nats_client: async_nats::Client,
@@ -115,15 +134,15 @@ impl SagittariusTestExecutionServiceClient {
                             request.flow_id,
                             request.body.is_some()
                         );
-                        let validation_flow =
-                            match flow::load_validation_flow_by_id(&self.store, request.flow_id)
-                                .await
-                            {
-                                Some(flow) => flow,
-                                None => {
-                                    continue;
-                                }
-                            };
+                        let Some(validation_flow) = select_validation_flow(
+                            request.flow_id,
+                            request.flow,
+                            flow::load_validation_flow_by_id(&self.store, request.flow_id),
+                        )
+                        .await
+                        else {
+                            continue;
+                        };
 
                         if let Some(reason) = flow::flow_disable_reason(&validation_flow) {
                             log::warn!(
@@ -262,5 +281,40 @@ impl SagittariusTestExecutionServiceClient {
 
         log::warn!("Sagittarius execution stream ended");
         self.response_sender.clear().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn flow(flow_id: i64) -> ValidationFlow {
+        ValidationFlow {
+            flow_id,
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn prefers_sent_flow_without_reading_store() {
+        let selected =
+            select_validation_flow(1, Some(flow(1)), async { panic!("unexpected store read") })
+                .await;
+
+        assert_eq!(selected, Some(flow(1)));
+    }
+
+    #[tokio::test]
+    async fn mismatched_flow_id_falls_back_to_store() {
+        let selected = select_validation_flow(1, Some(flow(2)), async { Some(flow(1)) }).await;
+
+        assert_eq!(selected, Some(flow(1)));
+    }
+
+    #[tokio::test]
+    async fn absent_flow_falls_back_to_store() {
+        let selected = select_validation_flow(1, None, async { Some(flow(1)) }).await;
+
+        assert_eq!(selected, Some(flow(1)));
     }
 }
